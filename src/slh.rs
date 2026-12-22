@@ -21,7 +21,7 @@ pub(crate) fn slh_keygen_with_rng<
     const M: usize,
     const N: usize,
 >(
-    rng: &mut impl CryptoRngCore, hashers: &Hashers<K, LEN, M, N>,
+    rng: &mut impl CryptoRngCore, hashers: &impl Hashers<K, LEN, M, N>,
 ) -> Result<(SlhPrivateKey<N>, SlhPublicKey<N>), &'static str> {
     //
     // SK.seed and SK.prf are wiped when they go out of scope, even on RNG failure (FIPS 205 §3.1)
@@ -62,7 +62,7 @@ pub(crate) fn slh_keygen_internal<
     const M: usize,
     const N: usize,
 >(
-    hashers: &Hashers<K, LEN, M, N>, sk_seed: &[u8; N], sk_prf: &[u8; N], pk_seed: &[u8; N],
+    hashers: &impl Hashers<K, LEN, M, N>, sk_seed: &[u8; N], sk_prf: &[u8; N], pk_seed: &[u8; N],
 ) -> (SlhPrivateKey<N>, SlhPublicKey<N>) {
     let (d32, hp32) = (u32::try_from(D).unwrap(), u32::try_from(HP).unwrap());
     //
@@ -106,7 +106,7 @@ pub(crate) fn slh_sign_with_rng<
     const M: usize,
     const N: usize,
 >(
-    rng: &mut impl CryptoRngCore, hashers: &Hashers<K, LEN, M, N>, mp: &[&[u8]],
+    rng: &mut impl CryptoRngCore, hashers: &impl Hashers<K, LEN, M, N>, mp: &[&[u8]],
     sk: &SlhPrivateKey<N>, hedged: bool,
 ) -> Result<SlhDsaSig<A, D, HP, K, LEN, N>, &'static str> {
     //
@@ -156,7 +156,7 @@ pub(crate) fn slh_sign_internal<
     const M: usize,
     const N: usize,
 >(
-    hashers: &Hashers<K, LEN, M, N>, m: &[&[u8]], sk: &SlhPrivateKey<N>, opt_rand: &[u8; N],
+    hashers: &impl Hashers<K, LEN, M, N>, m: &[&[u8]], sk: &SlhPrivateKey<N>, opt_rand: &[u8; N],
 ) -> Result<SlhDsaSig<A, D, HP, K, LEN, N>, &'static str> {
     let (d32, h32) = (u32::try_from(D).unwrap(), u32::try_from(H).unwrap());
     //
@@ -167,7 +167,7 @@ pub(crate) fn slh_sign_internal<
     // This is handled in the calling function
 
     // 3: R ← PRF_msg(SK.prf, opt_rand, M)    ▷ Generate hedgedr
-    let r = (hashers.prf_msg)(&sk.sk_prf, opt_rand, m);
+    let r = hashers.prf_msg(&sk.sk_prf, opt_rand, m);
 
     // 4: SIG ← R
     let mut sig = SlhDsaSig {
@@ -185,7 +185,7 @@ pub(crate) fn slh_sign_internal<
     };
 
     // 5: digest ← H_msg(R, PK.seed, PK.root, M)    ▷ Compute message digest
-    let digest = (hashers.h_msg)(&r, &sk.pk_seed, &sk.pk_root, m);
+    let digest = hashers.h_msg(&r, &sk.pk_seed, &sk.pk_root, m);
 
     // 6: md ← digest[0 : ceil(k·a/8)]    ▷ first ceil(k·a/8) bytes
     let index1 = (K * A).div_ceil(8);
@@ -253,7 +253,7 @@ pub(crate) fn slh_verify<
     const M: usize,
     const N: usize,
 >(
-    hashers: &Hashers<K, LEN, M, N>, mp: &[&[u8]], sig: &SlhDsaSig<A, D, HP, K, LEN, N>,
+    hashers: &impl Hashers<K, LEN, M, N>, mp: &[&[u8]], sig: &SlhDsaSig<A, D, HP, K, LEN, N>,
     pk: &SlhPublicKey<N>,
 ) -> bool {
     // 1: if |𝑐𝑡𝑥| > 255 then
@@ -288,7 +288,7 @@ pub(crate) fn slh_verify_internal<
     const M: usize,
     const N: usize,
 >(
-    hashers: &Hashers<K, LEN, M, N>, m: &[&[u8]], sig: &SlhDsaSig<A, D, HP, K, LEN, N>,
+    hashers: &impl Hashers<K, LEN, M, N>, m: &[&[u8]], sig: &SlhDsaSig<A, D, HP, K, LEN, N>,
     pk: &SlhPublicKey<N>,
 ) -> bool {
     let (d32, h32) = (u32::try_from(D).unwrap(), u32::try_from(H).unwrap());
@@ -311,7 +311,7 @@ pub(crate) fn slh_verify_internal<
     let sig_ht = &sig.ht_sig;
 
     // 8: digest ← Hmsg(R, PK.seed, PK.root, M)    ▷ Compute message digest
-    let digest = (hashers.h_msg)(r, &pk.pk_seed, &pk.pk_root, m);
+    let digest = hashers.h_msg(r, &pk.pk_seed, &pk.pk_root, m);
 
     // 9: md ← digest[0 : ceil(k·a/8)]    ▷ first ceil(k·a/8) bytes
     let index1 = (K * A).div_ceil(8);

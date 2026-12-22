@@ -14,7 +14,8 @@ use crate::types::{Adrs, WotsPk, WotsSig, WOTS_PK, WOTS_PRF};
 /// Input: Input string `X`, start index `i`, number of steps `s`, public seed `PK.seed`, address `ADRS`. <br>
 /// Output: Value of `F` iterated `s` times on `X`.
 pub(crate) fn chain<const K: usize, const LEN: usize, const M: usize, const N: usize>(
-    hashers: &Hashers<K, LEN, M, N>, cap_x: [u8; N], i: u32, s: u32, pk_seed: &[u8], adrs: &Adrs,
+    hashers: &impl Hashers<K, LEN, M, N>, cap_x: [u8; N], i: u32, s: u32, pk_seed: &[u8],
+    adrs: &Adrs,
 ) -> [u8; N] {
     debug_assert!(i + s < u32::MAX);
     let mut adrs = adrs.clone();
@@ -33,7 +34,7 @@ pub(crate) fn chain<const K: usize, const LEN: usize, const M: usize, const N: u
         adrs.set_hash_address(j);
 
         // 4: tmp ← F(PK.seed, ADRS, tmp)
-        tmp = (hashers.f)(pk_seed, &adrs, &tmp);
+        tmp = hashers.f(pk_seed, &adrs, &tmp);
 
         // 5: end for
     }
@@ -53,7 +54,7 @@ pub(crate) fn chain<const K: usize, const LEN: usize, const M: usize, const N: u
 /// Output: WOTS+ public key `pk`.
 #[allow(clippy::similar_names)] // pk_seed and sk_seed
 pub(crate) fn wots_pkgen<const K: usize, const LEN: usize, const M: usize, const N: usize>(
-    hashers: &Hashers<K, LEN, M, N>, sk_seed: &[u8], pk_seed: &[u8], adrs: &Adrs,
+    hashers: &impl Hashers<K, LEN, M, N>, sk_seed: &[u8], pk_seed: &[u8], adrs: &Adrs,
 ) -> WotsPk<N> {
     let len32 = u32::try_from(LEN).unwrap();
     let mut adrs = adrs.clone();
@@ -75,7 +76,7 @@ pub(crate) fn wots_pkgen<const K: usize, const LEN: usize, const M: usize, const
         sk_adrs.set_chain_address(i);
 
         // 6: sk ← PRF(PK.seed, SK.seed, skADRS)    ▷ Compute secret value for chain i
-        let sk = (hashers.prf)(pk_seed, sk_seed, &sk_adrs);
+        let sk = hashers.prf(pk_seed, sk_seed, &sk_adrs);
 
         // 7: ADRS.setChainAddress(i)
         adrs.set_chain_address(i);
@@ -96,7 +97,7 @@ pub(crate) fn wots_pkgen<const K: usize, const LEN: usize, const M: usize, const
     wotspk_adrs.set_key_pair_address(adrs.get_key_pair_address());
 
     // 13: pk ← Tlen (PK.seed, wotspkADRS, tmp)    ▷ Compress public key
-    let pk = (hashers.t_l)(pk_seed, &wotspk_adrs, &tmp);
+    let pk = hashers.t_l(pk_seed, &wotspk_adrs, &tmp);
 
     // 14: return pk
     WotsPk(pk)
@@ -110,7 +111,7 @@ pub(crate) fn wots_pkgen<const K: usize, const LEN: usize, const M: usize, const
 /// Output: WOTS+ signature sig.
 #[allow(clippy::similar_names)] // pk_seed and sk_seed
 pub(crate) fn wots_sign<const K: usize, const LEN: usize, const M: usize, const N: usize>(
-    hashers: &Hashers<K, LEN, M, N>, m: &[u8], sk_seed: &[u8], pk_seed: &[u8], adrs: &Adrs,
+    hashers: &impl Hashers<K, LEN, M, N>, m: &[u8], sk_seed: &[u8], pk_seed: &[u8], adrs: &Adrs,
 ) -> WotsSig<LEN, N> {
     let n32 = u32::try_from(N).unwrap();
     let mut adrs = adrs.clone();
@@ -153,19 +154,20 @@ pub(crate) fn wots_sign<const K: usize, const LEN: usize, const M: usize, const 
     sk_addrs.set_key_pair_address(adrs.get_key_pair_address());
 
     // 11: for i from 0 to len − 1 do
-    for (item, i) in msg.iter().zip(0u32..) {
+    let len32 = u32::try_from(LEN).unwrap();
+    for i in 0..len32 {
         //
         // 12: skADRS.setChainAddress(i)
         sk_addrs.set_chain_address(i);
 
         // 13: sk ← PRF(PK.seed, SK.seed, skADRS)    ▷ Compute secret value for chain i
-        let sk = (hashers.prf)(pk_seed, sk_seed, &sk_addrs);
+        let sk = hashers.prf(pk_seed, sk_seed, &sk_addrs);
 
         // 14: ADRS.setChainAddress(i)
         adrs.set_chain_address(i);
 
         // 15: sig[i] ← chain(sk, 0, msg[i], PK.seed, ADRS)    ▷ Compute signature value for chain i
-        sig.data[i as usize] = chain(hashers, sk, 0, *item, pk_seed, &adrs);
+        sig.data[i as usize] = chain(hashers, sk, 0, msg[i as usize], pk_seed, &adrs);
 
         // 16: end for
     }
@@ -181,7 +183,8 @@ pub(crate) fn wots_sign<const K: usize, const LEN: usize, const M: usize, const 
 /// Input: WOTS+ signature `sig`, message `M`, public seed `PK.seed`, address `ADRS`. <br>
 /// Output: WOTS+ public key `pksig` derived from `sig`.
 pub(crate) fn wots_pk_from_sig<const K: usize, const LEN: usize, const M: usize, const N: usize>(
-    hashers: &Hashers<K, LEN, M, N>, sig: &WotsSig<LEN, N>, m: &[u8], pk_seed: &[u8], adrs: &Adrs,
+    hashers: &impl Hashers<K, LEN, M, N>, sig: &WotsSig<LEN, N>, m: &[u8], pk_seed: &[u8],
+    adrs: &Adrs,
 ) -> WotsPk<N> {
     let n32 = u32::try_from(N).unwrap();
     let mut adrs = adrs.clone();
@@ -244,7 +247,7 @@ pub(crate) fn wots_pk_from_sig<const K: usize, const LEN: usize, const M: usize,
     wotspk_adrs.set_key_pair_address(adrs.get_key_pair_address());
 
     // 15: pksig ← Tlen (PK.seed, wotspkADRS, tmp)
-    let pk = (hashers.t_l)(pk_seed, &wotspk_adrs, &tmp);
+    let pk = hashers.t_l(pk_seed, &wotspk_adrs, &tmp);
 
     // 16: return pksig
     WotsPk(pk)

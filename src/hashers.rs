@@ -15,16 +15,15 @@ pub(crate) fn scrub_hash_stack() {
 }
 
 
-// Holds hasher function references; constructed by each security parameter set wrapper
-#[allow(clippy::type_complexity)]
-pub(crate) struct Hashers<const K: usize, const LEN: usize, const M: usize, const N: usize> {
-    pub(crate) h_msg: fn(&[u8], &[u8], &[u8], &[&[u8]]) -> [u8; M],
-    pub(crate) prf: fn(&[u8], &[u8], &Adrs) -> [u8; N],
-    pub(crate) prf_msg: fn(&[u8], &[u8], &[&[u8]]) -> [u8; N],
-    pub(crate) f: fn(&[u8], &Adrs, &[u8]) -> [u8; N],
-    pub(crate) h: fn(&[u8], &Adrs, &[u8], &[u8]) -> [u8; N],
-    pub(crate) t_l: fn(&[u8], &Adrs, &[[u8; N]; LEN]) -> [u8; N],
-    pub(crate) t_len: fn(&[u8], &Adrs, &[[u8; N]; K]) -> [u8; N],
+// The hash functions of a parameter set (FIPS 205 §11); implemented by each wrapper in lib.rs
+pub(crate) trait Hashers<const K: usize, const LEN: usize, const M: usize, const N: usize> {
+    fn h_msg(&self, r: &[u8], pk_seed: &[u8], pk_root: &[u8], m: &[&[u8]]) -> [u8; M];
+    fn prf(&self, pk_seed: &[u8], sk_seed: &[u8], adrs: &Adrs) -> [u8; N];
+    fn prf_msg(&self, sk_prf: &[u8], opt_rand: &[u8], m: &[&[u8]]) -> [u8; N];
+    fn f(&self, pk_seed: &[u8], adrs: &Adrs, m1: &[u8]) -> [u8; N];
+    fn h(&self, pk_seed: &[u8], adrs: &Adrs, m1: &[u8], m2: &[u8]) -> [u8; N];
+    fn t_l(&self, pk_seed: &[u8], adrs: &Adrs, ml: &[[u8; N]; LEN]) -> [u8; N];
+    fn t_len(&self, pk_seed: &[u8], adrs: &Adrs, ml: &[[u8; N]; K]) -> [u8; N];
 }
 
 
@@ -42,10 +41,14 @@ pub(crate) mod shake {
     use sha3::Shake256;
 
 
-    fn shake256(input: &[&[u8]], out: &mut [u8]) {
+    // SHAKE256 of the concatenation of all parts of `head`, then all parts of `tail`
+    fn shake256<T: AsRef<[u8]>>(head: &[&[u8]], tail: &[T], out: &mut [u8]) {
         let mut hasher = Shake256::default();
-        for item in input {
+        for item in head {
             hasher.update(item);
+        }
+        for item in tail {
+            hasher.update(item.as_ref());
         }
         let mut reader = hasher.finalize_xof();
         reader.read(out);
@@ -56,9 +59,7 @@ pub(crate) mod shake {
         r: &[u8], pk_seed: &[u8], pk_root: &[u8], m: &[&[u8]],
     ) -> [u8; M] {
         let mut digest = [0u8; M];
-        let mut inp = [r, pk_seed, pk_root, &[], &[], &[], &[], &[]];
-        inp[3..3 + m.len()].copy_from_slice(m); // m can have up to 5 elements
-        shake256(&inp, &mut digest);
+        shake256(&[r, pk_seed, pk_root], m, &mut digest);
         digest
     }
 
@@ -66,48 +67,38 @@ pub(crate) mod shake {
     #[allow(clippy::similar_names)] // pk_seed and sk_seed
     pub(crate) fn prf<const N: usize>(pk_seed: &[u8], sk_seed: &[u8], adrs: &Adrs) -> [u8; N] {
         let mut digest = [0u8; N];
-        shake256(&[pk_seed, &adrs.to_32_bytes(), sk_seed], &mut digest); // Spec swaps order of last two params 557/997/1005
+        shake256(&[pk_seed, &adrs.to_32_bytes()], &[sk_seed], &mut digest); // Spec swaps order of last two params 557/997/1005
         digest
     }
 
 
     pub(crate) fn prf_msg<const N: usize>(sk_prf: &[u8], opt_rand: &[u8], m: &[&[u8]]) -> [u8; N] {
         let mut digest = [0u8; N];
-        let mut inp = [sk_prf, opt_rand, &[], &[], &[], &[], &[]];
-        inp[2..2 + m.len()].copy_from_slice(m); // m can have up to 5 elements
-        shake256(&inp, &mut digest);
+        shake256(&[sk_prf, opt_rand], m, &mut digest);
         digest
     }
 
 
     pub(crate) fn f<const N: usize>(pk_seed: &[u8], adrs: &Adrs, m1: &[u8]) -> [u8; N] {
         let mut digest = [0u8; N];
-        shake256(&[pk_seed, &adrs.to_32_bytes(), m1], &mut digest);
+        shake256(&[pk_seed, &adrs.to_32_bytes()], &[m1], &mut digest);
         digest
     }
 
 
     pub(crate) fn h<const N: usize>(pk_seed: &[u8], adrs: &Adrs, m1: &[u8], m2: &[u8]) -> [u8; N] {
         let mut digest = [0u8; N];
-        shake256(&[pk_seed, &adrs.to_32_bytes(), m1, m2], &mut digest);
+        shake256(&[pk_seed, &adrs.to_32_bytes()], &[m1, m2], &mut digest);
         digest
     }
 
 
-    // Perhaps there is a more elegant way to convert ml into list of bytes
     pub(crate) fn t_l<const X: usize, const Y: usize>(
         pk_seed: &[u8], adrs: &Adrs, ml: &[[u8; Y]; X],
     ) -> [u8; Y] {
-        let mut hasher = Shake256::default();
-        hasher.update(pk_seed);
-        hasher.update(&adrs.to_32_bytes());
-        for item in ml {
-            hasher.update(item);
-        }
-        let mut reader = hasher.finalize_xof();
-        let mut result = [0u8; Y];
-        reader.read(&mut result);
-        result
+        let mut digest = [0u8; Y];
+        shake256(&[pk_seed, &adrs.to_32_bytes()], ml, &mut digest);
+        digest
     }
 }
 

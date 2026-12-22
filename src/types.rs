@@ -58,24 +58,29 @@ pub mod pre_hash {
 
     /// The digest length in bytes for each OID above. SHAKE128 and SHAKE256 output 256 and 512
     /// bits, as in FIPS 205 Algorithm 23.
-    const DIGEST_LENS: [(&[u8], usize); 12] = [
-        (&SHA2_224, 28),
-        (&SHA2_256, 32),
-        (&SHA2_384, 48),
-        (&SHA2_512, 64),
-        (&SHA2_512_224, 28),
-        (&SHA2_512_256, 32),
-        (&SHA3_224, 28),
-        (&SHA3_256, 32),
-        (&SHA3_384, 48),
-        (&SHA3_512, 64),
-        (&SHAKE_128, 32),
-        (&SHAKE_256, 64),
+    const DIGEST_LENS: [([u8; 11], usize); 12] = [
+        (SHA2_224, 28),
+        (SHA2_256, 32),
+        (SHA2_384, 48),
+        (SHA2_512, 64),
+        (SHA2_512_224, 28),
+        (SHA2_512_256, 32),
+        (SHA3_224, 28),
+        (SHA3_256, 32),
+        (SHA3_384, 48),
+        (SHA3_512, 64),
+        (SHAKE_128, 32),
+        (SHAKE_256, 64),
     ];
 
     /// The digest length in bytes for an OID in this module, or `None` for any other OID.
     pub(crate) fn digest_len(oid: &[u8]) -> Option<usize> {
-        DIGEST_LENS.iter().find(|(known, _)| *known == oid).map(|(_, len)| *len)
+        for (known, len) in &DIGEST_LENS {
+            if known[..] == *oid {
+                return Some(*len);
+            }
+        }
+        None
     }
 }
 

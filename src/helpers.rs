@@ -30,7 +30,7 @@ pub(crate) fn to_int(x: &[u8], n: u32) -> u64 {
     for item in x.iter().take(n as usize) {
         //
         // 3: total ← 256 · total + X[i]
-        total = (total << 8) + u64::from(*item);
+        total = (total << 8_u32) + u64::from(*item);
 
         // 4: end for
     }
@@ -60,7 +60,7 @@ pub(crate) fn to_byte(x: u32, n: u32) -> [u8; (crate::LEN2 * crate::LGW).div_cei
         s[(n - 1 - i) as usize] = total.to_le_bytes()[0];
 
         // 4: total ← total ≫ 8
-        total >>= 8;
+        total >>= 8_u32;
 
         // 5: end for
     }
@@ -96,7 +96,7 @@ pub(crate) fn base_2b(x: &[u8], b: u32, out_len: u32, baseb: &mut [u32]) {
         while bits < b {
             //
             // 6: total ← (total ≪ 8) + X[in]
-            total = (total << 8) + u32::from(x[inn]);
+            total = (total << 8_u32) + u32::from(x[inn]);
 
             // 7: in ← in + 1
             inn += 1;
@@ -142,19 +142,18 @@ impl<
         for k in 0..K {
             out[start..(start + N)].copy_from_slice(&self.fors_sig.private_key_value[k]);
             start += N;
-            for a in 0..A {
-                out[start..(start + N)].copy_from_slice(&self.fors_sig.auth[k].tree[a]);
+            for node in &self.fors_sig.auth[k].tree {
+                out[start..(start + N)].copy_from_slice(node);
                 start += N;
             }
         }
         for d in 0..D {
-            for len in 0..LEN {
-                out[start..(start + N)]
-                    .copy_from_slice(&self.ht_sig.xmss_sigs[d].sig_wots.data[len]);
+            for block in &self.ht_sig.xmss_sigs[d].sig_wots.data {
+                out[start..(start + N)].copy_from_slice(block);
                 start += N;
             }
-            for hp in 0..HP {
-                out[start..(start + N)].copy_from_slice(&self.ht_sig.xmss_sigs[d].auth[hp]);
+            for node in &self.ht_sig.xmss_sigs[d].auth {
+                out[start..(start + N)].copy_from_slice(node);
                 start += N;
             }
         }
@@ -187,19 +186,18 @@ impl<
         for k in 0..K {
             output.fors_sig.private_key_value[k].copy_from_slice(&bytes[start..(start + N)]);
             start += N;
-            for a in 0..A {
-                output.fors_sig.auth[k].tree[a].copy_from_slice(&bytes[start..(start + N)]);
+            for node in &mut output.fors_sig.auth[k].tree {
+                node.copy_from_slice(&bytes[start..(start + N)]);
                 start += N;
             }
         }
         for d in 0..D {
-            for len in 0..LEN {
-                output.ht_sig.xmss_sigs[d].sig_wots.data[len]
-                    .copy_from_slice(&bytes[start..(start + N)]);
+            for block in &mut output.ht_sig.xmss_sigs[d].sig_wots.data {
+                block.copy_from_slice(&bytes[start..(start + N)]);
                 start += N;
             }
-            for hp in 0..HP {
-                output.ht_sig.xmss_sigs[d].auth[hp].copy_from_slice(&bytes[start..(start + N)]);
+            for node in &mut output.ht_sig.xmss_sigs[d].auth {
+                node.copy_from_slice(&bytes[start..(start + N)]);
                 start += N;
             }
         }

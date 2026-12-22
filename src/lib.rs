@@ -135,9 +135,45 @@ macro_rules! functionality {
     () => {
         use crate::helpers::ensure;
         use crate::traits::{KeyGen, SerDes, Signer, Verifier};
-        use crate::types::{SlhDsaSig, SlhPrivateKey, SlhPublicKey};
+        use crate::types::{Adrs, SlhDsaSig, SlhPrivateKey, SlhPublicKey};
         use rand_core::CryptoRngCore;
         use zeroize::{Zeroize, ZeroizeOnDrop};
+
+
+        // ----- HASH FUNCTIONS -----
+
+        // The hash functions that the wrapper of this parameter set imports
+        struct HashSuite;
+
+        static HASHERS: HashSuite = HashSuite;
+
+        impl Hashers<K, LEN, M, N> for HashSuite {
+            fn h_msg(&self, r: &[u8], pk_seed: &[u8], pk_root: &[u8], m: &[&[u8]]) -> [u8; M] {
+                h_msg(r, pk_seed, pk_root, m)
+            }
+
+            fn prf(&self, pk_seed: &[u8], sk_seed: &[u8], adrs: &Adrs) -> [u8; N] {
+                prf(pk_seed, sk_seed, adrs)
+            }
+
+            fn prf_msg(&self, sk_prf: &[u8], opt_rand: &[u8], m: &[&[u8]]) -> [u8; N] {
+                prf_msg(sk_prf, opt_rand, m)
+            }
+
+            fn f(&self, pk_seed: &[u8], adrs: &Adrs, m1: &[u8]) -> [u8; N] { f(pk_seed, adrs, m1) }
+
+            fn h(&self, pk_seed: &[u8], adrs: &Adrs, m1: &[u8], m2: &[u8]) -> [u8; N] {
+                h(pk_seed, adrs, m1, m2)
+            }
+
+            fn t_l(&self, pk_seed: &[u8], adrs: &Adrs, ml: &[[u8; N]; LEN]) -> [u8; N] {
+                t_l(pk_seed, adrs, ml)
+            }
+
+            fn t_len(&self, pk_seed: &[u8], adrs: &Adrs, ml: &[[u8; N]; K]) -> [u8; N] {
+                t_l(pk_seed, adrs, ml)
+            }
+        }
 
 
         // ----- 'EXTERNAL' DATA TYPES -----
@@ -581,9 +617,6 @@ pub mod slh_dsa_sha2_128s {
     /// Length of private/secret key
     pub const SK_LEN: usize = PK_LEN * 2;
 
-    static HASHERS: Hashers<K, LEN, M, N> =
-        Hashers::<K, LEN, M, N> { h_msg, prf, prf_msg, f, h, t_l, t_len: t_l };
-
     functionality!();
 }
 
@@ -630,9 +663,6 @@ pub mod slh_dsa_shake_128s {
 
     /// Length of private/secret key
     pub const SK_LEN: usize = PK_LEN * 2;
-
-    static HASHERS: Hashers<K, LEN, M, N> =
-        Hashers::<K, LEN, M, N> { h_msg, prf, prf_msg, f, h, t_l, t_len: t_l };
 
     functionality!();
 }
@@ -681,9 +711,6 @@ pub mod slh_dsa_sha2_128f {
     /// Length of private/secret key
     pub const SK_LEN: usize = PK_LEN * 2;
 
-    static HASHERS: Hashers<K, LEN, M, N> =
-        Hashers::<K, LEN, M, N> { h_msg, prf, prf_msg, f, h, t_l, t_len: t_l };
-
     functionality!();
 }
 
@@ -730,9 +757,6 @@ pub mod slh_dsa_shake_128f {
 
     /// Length of private/secret key
     pub const SK_LEN: usize = PK_LEN * 2;
-
-    static HASHERS: Hashers<K, LEN, M, N> =
-        Hashers::<K, LEN, M, N> { h_msg, prf, prf_msg, f, h, t_l, t_len: t_l };
 
     functionality!();
 }
@@ -781,9 +805,6 @@ pub mod slh_dsa_sha2_192s {
     /// Length of private/secret key
     pub const SK_LEN: usize = PK_LEN * 2;
 
-    static HASHERS: Hashers<K, LEN, M, N> =
-        Hashers::<K, LEN, M, N> { h_msg, prf, prf_msg, f, h, t_l, t_len: t_l };
-
     functionality!();
 }
 
@@ -830,9 +851,6 @@ pub mod slh_dsa_shake_192s {
 
     /// Length of private/secret key
     pub const SK_LEN: usize = PK_LEN * 2;
-
-    static HASHERS: Hashers<K, LEN, M, N> =
-        Hashers::<K, LEN, M, N> { h_msg, prf, prf_msg, f, h, t_l, t_len: t_l };
 
     functionality!();
 }
@@ -881,9 +899,6 @@ pub mod slh_dsa_sha2_192f {
     /// Length of private/secret key
     pub const SK_LEN: usize = PK_LEN * 2;
 
-    static HASHERS: Hashers<K, LEN, M, N> =
-        Hashers::<K, LEN, M, N> { h_msg, prf, prf_msg, f, h, t_l, t_len: t_l };
-
     functionality!();
 }
 
@@ -930,9 +945,6 @@ pub mod slh_dsa_shake_192f {
 
     /// Length of private/secret key
     pub const SK_LEN: usize = PK_LEN * 2;
-
-    static HASHERS: Hashers<K, LEN, M, N> =
-        Hashers::<K, LEN, M, N> { h_msg, prf, prf_msg, f, h, t_l, t_len: t_l };
 
     functionality!();
 }
@@ -981,9 +993,6 @@ pub mod slh_dsa_sha2_256s {
     /// Length of private/secret key
     pub const SK_LEN: usize = PK_LEN * 2;
 
-    static HASHERS: Hashers<K, LEN, M, N> =
-        Hashers::<K, LEN, M, N> { h_msg, prf, prf_msg, f, h, t_l, t_len: t_l };
-
     functionality!();
 }
 
@@ -1030,9 +1039,6 @@ pub mod slh_dsa_shake_256s {
 
     /// Length of private/secret key
     pub const SK_LEN: usize = PK_LEN * 2;
-
-    static HASHERS: Hashers<K, LEN, M, N> =
-        Hashers::<K, LEN, M, N> { h_msg, prf, prf_msg, f, h, t_l, t_len: t_l };
 
     functionality!();
 }
@@ -1081,9 +1087,6 @@ pub mod slh_dsa_sha2_256f {
     /// Length of private/secret key
     pub const SK_LEN: usize = PK_LEN * 2;
 
-    static HASHERS: Hashers<K, LEN, M, N> =
-        Hashers::<K, LEN, M, N> { h_msg, prf, prf_msg, f, h, t_l, t_len: t_l };
-
     functionality!();
 }
 
@@ -1130,9 +1133,6 @@ pub mod slh_dsa_shake_256f {
 
     /// Length of private/secret key
     pub const SK_LEN: usize = PK_LEN * 2;
-
-    static HASHERS: Hashers<K, LEN, M, N> =
-        Hashers::<K, LEN, M, N> { h_msg, prf, prf_msg, f, h, t_l, t_len: t_l };
 
     functionality!();
 }

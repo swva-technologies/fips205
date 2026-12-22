@@ -19,7 +19,7 @@ pub(crate) fn ht_sign<
     const M: usize,
     const N: usize,
 >(
-    hashers: &Hashers<K, LEN, M, N>, m: &[u8], sk_seed: &[u8], pk_seed: &[u8], idx_tree: u64,
+    hashers: &impl Hashers<K, LEN, M, N>, m: &[u8], sk_seed: &[u8], pk_seed: &[u8], idx_tree: u64,
     idx_leaf: u32,
 ) -> Result<HtSig<D, HP, LEN, N>, &'static str> {
     let mut idx_tree = idx_tree;
@@ -108,7 +108,7 @@ pub(crate) fn ht_verify<
     const M: usize,
     const N: usize,
 >(
-    hashers: &Hashers<K, LEN, M, N>, m: &[u8], sig_ht: &HtSig<D, HP, LEN, N>, pk_seed: &[u8],
+    hashers: &impl Hashers<K, LEN, M, N>, m: &[u8], sig_ht: &HtSig<D, HP, LEN, N>, pk_seed: &[u8],
     idx_tree: u64, idx_leaf: u32, pk_root: &[u8; N],
 ) -> bool {
     let mut idx_tree = idx_tree;

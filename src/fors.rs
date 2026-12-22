@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 /// Output: n-byte FORS private-key value.
 #[allow(clippy::similar_names)] // sk_seed and pk_seed
 pub(crate) fn fors_sk_gen<const K: usize, const LEN: usize, const M: usize, const N: usize>(
-    hashers: &Hashers<K, LEN, M, N>, sk_seed: &[u8], pk_seed: &[u8], adrs: &Adrs, idx: u32,
+    hashers: &impl Hashers<K, LEN, M, N>, sk_seed: &[u8], pk_seed: &[u8], adrs: &Adrs, idx: u32,
 ) -> [u8; N] {
     // 1: skADRS ← ADRS    ▷ Copy address to create key generation address
     let mut sk_adrs = adrs.clone();
@@ -26,7 +26,7 @@ pub(crate) fn fors_sk_gen<const K: usize, const LEN: usize, const M: usize, cons
     sk_adrs.set_tree_index(idx);
 
     // 5: return PRF(PK.seed, SK.seed, skADRS)
-    (hashers.prf)(pk_seed, sk_seed, &sk_adrs)
+    hashers.prf(pk_seed, sk_seed, &sk_adrs)
 }
 
 
@@ -44,7 +44,8 @@ pub(crate) fn fors_node<
     const M: usize,
     const N: usize,
 >(
-    hashers: &Hashers<K, LEN, M, N>, sk_seed: &[u8], i: u32, z: u32, pk_seed: &[u8], adrs: &Adrs,
+    hashers: &impl Hashers<K, LEN, M, N>, sk_seed: &[u8], i: u32, z: u32, pk_seed: &[u8],
+    adrs: &Adrs,
 ) -> Result<[u8; N], &'static str> {
     let mut adrs = adrs.clone();
 
@@ -65,7 +66,7 @@ pub(crate) fn fors_node<
         adrs.set_tree_index(i);
 
         // 5: node ← F(PK.seed, ADRS, sk)    ▷ then scrub the stack that the PRF and F used
-        let node = (hashers.f)(pk_seed, &adrs, &sk[..]);
+        let node = hashers.f(pk_seed, &adrs, &sk[..]);
         scrub_hash_stack();
         node
 
@@ -86,13 +87,43 @@ pub(crate) fn fors_node<
         adrs.set_tree_index(i);
 
         // 11: node ← H(PK.seed, ADRS, lnode ∥ rnode)
-        (hashers.h)(pk_seed, &adrs, &lnode, &rnode)
+        hashers.h(pk_seed, &adrs, &lnode, &rnode)
 
         // 12: end if
     };
 
     // 13: return node
     Ok(node)
+}
+
+
+/// Steps 5 to 8 of Algorithm 16: the authentication path of leaf `idx` in FORS tree `i`.
+#[allow(clippy::similar_names, clippy::too_many_arguments)] // sk_seed and pk_seed
+fn fors_auth_path<
+    const A: usize,
+    const K: usize,
+    const LEN: usize,
+    const M: usize,
+    const N: usize,
+>(
+    hashers: &impl Hashers<K, LEN, M, N>, sk_seed: &[u8], i: u32, idx: u32, pk_seed: &[u8],
+    adrs: &Adrs, auth: &mut Auth<A, N>,
+) -> Result<(), &'static str> {
+    let a32 = u32::try_from(A).unwrap();
+
+    // 5: for j from 0 to a − 1 do    ▷ Compute auth path
+    for j in 0..a32 {
+        //
+        // 6: s ← indices[i]/2^j xor 1
+        let s = (idx >> j) ^ 1;
+
+        // 7: AUTH[j] ← fors_node(SK.seed, i · 2^{a−j} + s, j, PK.seed, ADRS)
+        auth.tree[j as usize] =
+            fors_node::<A, K, LEN, M, N>(hashers, sk_seed, (i << (a32 - j)) + s, j, pk_seed, adrs)?;
+
+        // 8: end for
+    }
+    Ok(())
 }
 
 
@@ -109,7 +140,7 @@ pub(crate) fn fors_sign<
     const M: usize,
     const N: usize,
 >(
-    hashers: &Hashers<K, LEN, M, N>, md: &[u8], sk_seed: &[u8], adrs: &Adrs, pk_seed: &[u8],
+    hashers: &impl Hashers<K, LEN, M, N>, md: &[u8], sk_seed: &[u8], adrs: &Adrs, pk_seed: &[u8],
 ) -> Result<ForsSig<A, K, N>, &'static str> {
     let (a32, k32) = (u32::try_from(A).unwrap(), u32::try_from(K).unwrap());
 
@@ -136,24 +167,16 @@ pub(crate) fn fors_sign<
             (i << a32) + indices[i as usize],
         );
 
-        // 5: for j from 0 to a − 1 do    ▷ Compute auth path
-        for j in 0..a32 {
-            //
-            // 6: s ← indices[i]/2^j xor 1
-            let s = (indices[i as usize] >> j) ^ 1;
-
-            // 7: AUTH[j] ← fors_node(SK.seed, i · 2^{a−j} + s, j, PK.seed, ADRS)
-            sig_fors.auth[i as usize].tree[j as usize] = fors_node::<A, K, LEN, M, N>(
-                hashers,
-                sk_seed,
-                (i << (a32 - j)) + s,
-                j,
-                pk_seed,
-                adrs,
-            )?;
-
-            // 8: end for
-        }
+        // 5 to 8: compute the auth path
+        fors_auth_path::<A, K, LEN, M, N>(
+            hashers,
+            sk_seed,
+            i,
+            indices[i as usize],
+            pk_seed,
+            adrs,
+            &mut sig_fors.auth[i as usize],
+        )?;
 
         // 9: SIG_FORS ← SIG_FORS ∥ AUTH
         // built within inner loop above (step 7)
@@ -179,7 +202,7 @@ pub(crate) fn fors_pk_from_sig<
     const M: usize,
     const N: usize,
 >(
-    hashers: &Hashers<K, LEN, M, N>, sig_fors: &ForsSig<A, K, N>, md: &[u8], pk_seed: &[u8],
+    hashers: &impl Hashers<K, LEN, M, N>, sig_fors: &ForsSig<A, K, N>, md: &[u8], pk_seed: &[u8],
     adrs: &Adrs,
 ) -> ForsPk<N> {
     let (a32, k32) = (u32::try_from(A).unwrap(), u32::try_from(K).unwrap());
@@ -203,7 +226,7 @@ pub(crate) fn fors_pk_from_sig<
         adrs.set_tree_index((i << a32) + indices[i as usize]);
 
         // 6: node[0] ← F(PK.seed, ADRS, sk)
-        let mut node_0 = (hashers.f)(pk_seed, &adrs, &sk);
+        let mut node_0 = hashers.f(pk_seed, &adrs, &sk);
 
         // 7: auth ← SIGFORS.getAUTH(i)    ▷ SIGFORS [(i · (a + 1) + 1) · n : (i + 1) · (a + 1) · n]
         let auth = sig_fors.auth[i as usize].clone();
@@ -222,7 +245,7 @@ pub(crate) fn fors_pk_from_sig<
                 adrs.set_tree_index(tmp);
 
                 // 12: node[1] ← H(PK.seed, ADRS, node[0] ∥ auth[j])
-                (hashers.h)(pk_seed, &adrs, &node_0, &auth.tree[j as usize])
+                hashers.h(pk_seed, &adrs, &node_0, &auth.tree[j as usize])
 
                 // 13: else
             } else {
@@ -232,7 +255,7 @@ pub(crate) fn fors_pk_from_sig<
                 adrs.set_tree_index(tmp);
 
                 // 15: node[1] ← H(PK.seed, ADRS, auth[j] ∥ node[0])
-                (hashers.h)(pk_seed, &adrs, &auth.tree[j as usize], &node_0)
+                hashers.h(pk_seed, &adrs, &auth.tree[j as usize], &node_0)
 
                 // 16: end if
             };
@@ -259,7 +282,7 @@ pub(crate) fn fors_pk_from_sig<
     fors_pk_adrs.set_key_pair_address(adrs.get_key_pair_address());
 
     // 24: pk ← Tk(PK.seed, forspkADRS, root)   ▷ compute the FORS public key
-    let pk = (hashers.t_len)(pk_seed, &fors_pk_adrs, &root);
+    let pk = hashers.t_len(pk_seed, &fors_pk_adrs, &root);
 
     // 25: return pk;
     ForsPk { key: pk }

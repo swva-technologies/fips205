@@ -18,7 +18,8 @@ pub(crate) fn xmss_node<
     const M: usize,
     const N: usize,
 >(
-    hashers: &Hashers<K, LEN, M, N>, sk_seed: &[u8], i: u32, z: u32, pk_seed: &[u8], adrs: &Adrs,
+    hashers: &impl Hashers<K, LEN, M, N>, sk_seed: &[u8], i: u32, z: u32, pk_seed: &[u8],
+    adrs: &Adrs,
 ) -> [u8; N] {
     let mut adrs = adrs.clone();
 
@@ -59,7 +60,7 @@ pub(crate) fn xmss_node<
         adrs.set_tree_index(i);
 
         // 11: node ← H(PK.seed, ADRS, lnode ∥ rnode)
-        (hashers.h)(pk_seed, &adrs, &lnode, &rnode)
+        hashers.h(pk_seed, &adrs, &lnode, &rnode)
 
         // 12: end if
     };
@@ -83,7 +84,7 @@ pub(crate) fn xmss_sign<
     const M: usize,
     const N: usize,
 >(
-    hashers: &Hashers<K, LEN, M, N>, m: &[u8], sk_seed: &[u8], idx: u32, pk_seed: &[u8],
+    hashers: &impl Hashers<K, LEN, M, N>, m: &[u8], sk_seed: &[u8], idx: u32, pk_seed: &[u8],
     adrs: &Adrs,
 ) -> XmssSig<HP, LEN, N> {
     let hp32 = u32::try_from(HP).unwrap();
@@ -136,7 +137,7 @@ pub(crate) fn xmss_pk_from_sig<
     const M: usize,
     const N: usize,
 >(
-    hashers: &Hashers<K, LEN, M, N>, idx: u32, sig_xmss: &XmssSig<HP, LEN, N>, m: &[u8],
+    hashers: &impl Hashers<K, LEN, M, N>, idx: u32, sig_xmss: &XmssSig<HP, LEN, N>, m: &[u8],
     pk_seed: &[u8], adrs: &Adrs,
 ) -> [u8; N] {
     let hp32 = u32::try_from(HP).unwrap();
@@ -177,7 +178,7 @@ pub(crate) fn xmss_pk_from_sig<
             adrs.set_tree_index(tmp);
 
             // 12: node[1] ← H(PK.seed, ADRS, node[0] ∥ AUTH[k])
-            (hashers.h)(pk_seed, &adrs, &node_0, &auth[k as usize])
+            hashers.h(pk_seed, &adrs, &node_0, &auth[k as usize])
 
             // 13: else
         } else {
@@ -187,7 +188,7 @@ pub(crate) fn xmss_pk_from_sig<
             adrs.set_tree_index(tmp);
 
             // 15: node[1] ← H(PK.seed, ADRS, AUTH[k] ∥ node[0])
-            (hashers.h)(pk_seed, &adrs, &auth[k as usize], &node_0)
+            hashers.h(pk_seed, &adrs, &auth[k as usize], &node_0)
 
             // 16: end if
         };
