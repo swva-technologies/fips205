@@ -111,29 +111,36 @@ pub(crate) mod sha2_cat_1 {
     use zeroize::Zeroize;
 
 
-    fn sha2_256(input: &[&[u8]], out: &mut [u8]) {
+    // SHA-256 of the concatenation of all parts of `head`, then all parts of `tail`, truncated to
+    // the length of `out`
+    fn sha2_256<T: AsRef<[u8]>>(head: &[&[u8]], tail: &[T], out: &mut [u8]) {
         let mut hasher = Sha256::new();
-        for item in input {
+        for item in head {
             hasher.update(item);
+        }
+        for item in tail {
+            hasher.update(item.as_ref());
         }
         let result = hasher.finalize();
         out.copy_from_slice(&result[0..out.len()]);
     }
 
 
-    pub(crate) fn h_msg<const M: usize>(
-        r: &[u8], pk_seed: &[u8], pk_root: &[u8], m: &[&[u8]],
-    ) -> [u8; M] {
-        let mut digest1 = [0u8; 32];
-        let mut inp = [r, pk_seed, pk_root, &[], &[], &[], &[], &[]];
-        inp[3..3 + m.len()].copy_from_slice(m); // m can have up to 5 elements
-        sha2_256(&inp, &mut digest1);
+    // Block `counter` of MGF1 on the seed `r || pk_seed || digest`
+    fn mgf1_block(r: &[u8], pk_seed: &[u8], digest: &[u8; 32], counter: u32) -> [u8; 32] {
+        let mut block = [0u8; 32];
+        sha2_256(&[r, pk_seed, digest], &[counter.to_be_bytes()], &mut block);
+        block
+    }
+
+
+    // The first M bytes of MGF1 on the seed `r || pk_seed || digest`
+    fn mgf1<const M: usize>(r: &[u8], pk_seed: &[u8], digest: &[u8; 32]) -> [u8; M] {
         let mut result = [0u8; M];
         let mut start = 0;
         let mut counter = 0u32;
         while start < M {
-            let mut tmp = [0u8; 32];
-            sha2_256(&[r, pk_seed, &digest1, &counter.to_be_bytes()], &mut tmp);
+            let tmp = mgf1_block(r, pk_seed, digest, counter);
             let len = min(M - start, 32);
             result[start..start + len].copy_from_slice(&tmp[0..len]);
             start += 32;
@@ -143,34 +150,44 @@ pub(crate) mod sha2_cat_1 {
     }
 
 
+    pub(crate) fn h_msg<const M: usize>(
+        r: &[u8], pk_seed: &[u8], pk_root: &[u8], m: &[&[u8]],
+    ) -> [u8; M] {
+        let mut digest1 = [0u8; 32];
+        sha2_256(&[r, pk_seed, pk_root], m, &mut digest1);
+        mgf1(r, pk_seed, &digest1)
+    }
+
+
     #[allow(clippy::similar_names)] // pk_seed and sk_seed
     pub(crate) fn prf<const N: usize>(pk_seed: &[u8], sk_seed: &[u8], adrs: &Adrs) -> [u8; N] {
         let mut digest = [0u8; N];
         let zeros = [0u8; 48];
-        sha2_256(&[pk_seed, &zeros[0..(64 - N)], &adrs.to_22_bytes(), sk_seed], &mut digest); // Spec swaps order of last two params 557/997/1005
+        sha2_256(&[pk_seed, &zeros[0..(64 - N)], &adrs.to_22_bytes()], &[sk_seed], &mut digest); // Spec swaps order of last two params 557/997/1005
         digest
     }
 
 
+    // The key, padded with zeros to a block and XORed with `c` (key.len() <= 64)
+    #[allow(clippy::needless_range_loop)] // an index loop, which Aeneas translates
+    fn hmac_pad(key: &[u8], c: u8) -> [u8; 64] {
+        let mut padding = [c; 64];
+        for i in 0..key.len() {
+            padding[i] ^= key[i];
+        }
+        padding
+    }
+
+
     fn hmac_sha_256(key: &[u8], a0: &[u8], m: &[&[u8]]) -> [u8; 32] {
-        let mut padding = [0x36; 64];
-        for (p, &k) in padding.iter_mut().zip(key.iter()) {
-            *p ^= k;
-        }
-        let mut inner_hasher = Sha256::new();
-        inner_hasher.update(&padding[..]);
-        inner_hasher.update(a0);
-        for item in m {
-            inner_hasher.update(item);
-        }
-        for p in &mut padding {
-            *p ^= 0x6a;
-        }
-        let mut outer_hasher = Sha256::new();
-        outer_hasher.update(&padding[..]);
+        let mut padding = hmac_pad(key, 0x36);
+        let mut inner = [0u8; 32];
+        sha2_256(&[&padding, a0], m, &mut inner);
+        padding = hmac_pad(key, 0x5c);
+        let mut digest = [0u8; 32];
+        sha2_256(&[&padding], &[inner], &mut digest);
         padding.zeroize(); // it holds SK.prf XOR opad (FIPS 205 §3.1)
-        outer_hasher.update(inner_hasher.finalize());
-        outer_hasher.finalize().into()
+        digest
     }
 
 
@@ -185,7 +202,7 @@ pub(crate) mod sha2_cat_1 {
     pub(crate) fn f<const N: usize>(pk_seed: &[u8], adrs: &Adrs, m1: &[u8]) -> [u8; N] {
         let mut digest = [0u8; N];
         let zeros = [0u8; 48];
-        sha2_256(&[pk_seed, &zeros[0..(64 - N)], &adrs.to_22_bytes(), m1], &mut digest);
+        sha2_256(&[pk_seed, &zeros[0..(64 - N)], &adrs.to_22_bytes()], &[m1], &mut digest);
         digest
     }
 
@@ -193,7 +210,7 @@ pub(crate) mod sha2_cat_1 {
     pub(crate) fn h<const N: usize>(pk_seed: &[u8], adrs: &Adrs, m1: &[u8], m2: &[u8]) -> [u8; N] {
         let mut digest = [0u8; N];
         let zeros = [0u8; 48];
-        sha2_256(&[pk_seed, &zeros[0..(64 - N)], &adrs.to_22_bytes(), m1, m2], &mut digest);
+        sha2_256(&[pk_seed, &zeros[0..(64 - N)], &adrs.to_22_bytes()], &[m1, m2], &mut digest);
         digest
     }
 
@@ -201,18 +218,10 @@ pub(crate) mod sha2_cat_1 {
     pub(crate) fn t_l<const LEN: usize, const N: usize>(
         pk_seed: &[u8], adrs: &Adrs, ml: &[[u8; N]; LEN],
     ) -> [u8; N] {
-        let mut result = [0u8; N];
+        let mut digest = [0u8; N];
         let zeros = [0u8; 48];
-        let mut hasher = Sha256::new();
-        hasher.update(pk_seed);
-        hasher.update(&zeros[0..(64 - N)]);
-        hasher.update(adrs.to_22_bytes());
-        for item in ml {
-            hasher.update(item);
-        }
-        let digest = hasher.finalize();
-        result.copy_from_slice(&digest[0..N]);
-        result
+        sha2_256(&[pk_seed, &zeros[0..(64 - N)], &adrs.to_22_bytes()], ml, &mut digest);
+        digest
     }
 }
 
@@ -230,39 +239,51 @@ pub(crate) mod sha2_cat_3_5 {
     use zeroize::Zeroize;
 
 
-    fn sha2_256(input: &[&[u8]], out: &mut [u8]) {
+    // SHA-256 of the concatenation of all parts of `head`, then all parts of `tail`, truncated to
+    // the length of `out`
+    fn sha2_256<T: AsRef<[u8]>>(head: &[&[u8]], tail: &[T], out: &mut [u8]) {
         let mut hasher = Sha256::new();
-        for item in input {
+        for item in head {
             hasher.update(item);
+        }
+        for item in tail {
+            hasher.update(item.as_ref());
         }
         let result = hasher.finalize();
         out.copy_from_slice(&result[0..out.len()]);
     }
 
 
-    fn sha2_512(input: &[&[u8]], out: &mut [u8]) {
+    // SHA-512 of the concatenation of all parts of `head`, then all parts of `tail`, truncated to
+    // the length of `out`
+    fn sha2_512<T: AsRef<[u8]>>(head: &[&[u8]], tail: &[T], out: &mut [u8]) {
         let mut hasher = Sha512::new();
-        for item in input {
+        for item in head {
             hasher.update(item);
+        }
+        for item in tail {
+            hasher.update(item.as_ref());
         }
         let result = hasher.finalize();
         out.copy_from_slice(&result[0..out.len()]);
     }
 
 
-    pub(crate) fn h_msg<const M: usize>(
-        r: &[u8], pk_seed: &[u8], pk_root: &[u8], m: &[&[u8]],
-    ) -> [u8; M] {
-        let mut digest1 = [0u8; 64];
-        let mut inp = [r, pk_seed, pk_root, &[], &[], &[], &[], &[]];
-        inp[3..3 + m.len()].copy_from_slice(m); // m can have up to 5 elements
-        sha2_512(&inp, &mut digest1);
+    // Block `counter` of MGF1 on the seed `r || pk_seed || digest`
+    fn mgf1_block(r: &[u8], pk_seed: &[u8], digest: &[u8; 64], counter: u32) -> [u8; 64] {
+        let mut block = [0u8; 64];
+        sha2_512(&[r, pk_seed, digest], &[counter.to_be_bytes()], &mut block);
+        block
+    }
+
+
+    // The first M bytes of MGF1 on the seed `r || pk_seed || digest`
+    fn mgf1<const M: usize>(r: &[u8], pk_seed: &[u8], digest: &[u8; 64]) -> [u8; M] {
         let mut result = [0u8; M];
         let mut start = 0;
         let mut counter = 0u32;
         while start < M {
-            let mut tmp = [0u8; 64];
-            sha2_512(&[r, pk_seed, &digest1, &counter.to_be_bytes()], &mut tmp);
+            let tmp = mgf1_block(r, pk_seed, digest, counter);
             let len = min(M - start, 64);
             result[start..start + len].copy_from_slice(&tmp[0..len]);
             start += 64;
@@ -272,34 +293,44 @@ pub(crate) mod sha2_cat_3_5 {
     }
 
 
+    pub(crate) fn h_msg<const M: usize>(
+        r: &[u8], pk_seed: &[u8], pk_root: &[u8], m: &[&[u8]],
+    ) -> [u8; M] {
+        let mut digest1 = [0u8; 64];
+        sha2_512(&[r, pk_seed, pk_root], m, &mut digest1);
+        mgf1(r, pk_seed, &digest1)
+    }
+
+
     #[allow(clippy::similar_names)] // pk_seed and sk_seed
     pub(crate) fn prf<const N: usize>(pk_seed: &[u8], sk_seed: &[u8], adrs: &Adrs) -> [u8; N] {
         let mut digest = [0u8; N];
         let zeros = [0u8; 40];
-        sha2_256(&[pk_seed, &zeros[0..(64 - N)], &adrs.to_22_bytes(), sk_seed], &mut digest); // Spec swaps order of last two params 557/997/1005
+        sha2_256(&[pk_seed, &zeros[0..(64 - N)], &adrs.to_22_bytes()], &[sk_seed], &mut digest); // Spec swaps order of last two params 557/997/1005
         digest
     }
 
 
+    // The key, padded with zeros to a block and XORed with `c` (key.len() <= 128)
+    #[allow(clippy::needless_range_loop)] // an index loop, which Aeneas translates
+    fn hmac_pad(key: &[u8], c: u8) -> [u8; 128] {
+        let mut padding = [c; 128];
+        for i in 0..key.len() {
+            padding[i] ^= key[i];
+        }
+        padding
+    }
+
+
     fn hmac_sha_512(key: &[u8], a0: &[u8], m: &[&[u8]]) -> [u8; 64] {
-        let mut padding = [0x36; 128];
-        for (p, &k) in padding.iter_mut().zip(key.iter()) {
-            *p ^= k;
-        }
-        let mut inner_hasher = Sha512::new();
-        inner_hasher.update(&padding[..]);
-        inner_hasher.update(a0);
-        for item in m {
-            inner_hasher.update(item);
-        }
-        for p in &mut padding {
-            *p ^= 0x6a;
-        }
-        let mut outer_hasher = Sha512::new();
-        outer_hasher.update(&padding[..]);
+        let mut padding = hmac_pad(key, 0x36);
+        let mut inner = [0u8; 64];
+        sha2_512(&[&padding, a0], m, &mut inner);
+        padding = hmac_pad(key, 0x5c);
+        let mut digest = [0u8; 64];
+        sha2_512(&[&padding], &[inner], &mut digest);
         padding.zeroize(); // it holds SK.prf XOR opad (FIPS 205 §3.1)
-        outer_hasher.update(inner_hasher.finalize());
-        outer_hasher.finalize().into()
+        digest
     }
 
 
@@ -314,7 +345,7 @@ pub(crate) mod sha2_cat_3_5 {
     pub(crate) fn f<const N: usize>(pk_seed: &[u8], adrs: &Adrs, m1: &[u8]) -> [u8; N] {
         let mut digest = [0u8; N];
         let zeros = [0u8; 40];
-        sha2_256(&[pk_seed, &zeros[0..(64 - N)], &adrs.to_22_bytes(), m1], &mut digest);
+        sha2_256(&[pk_seed, &zeros[0..(64 - N)], &adrs.to_22_bytes()], &[m1], &mut digest);
         digest
     }
 
@@ -322,7 +353,7 @@ pub(crate) mod sha2_cat_3_5 {
     pub(crate) fn h<const N: usize>(pk_seed: &[u8], adrs: &Adrs, m1: &[u8], m2: &[u8]) -> [u8; N] {
         let mut digest = [0u8; N];
         let zeros = [0u8; 104];
-        sha2_512(&[pk_seed, &zeros[0..(128 - N)], &adrs.to_22_bytes(), m1, m2], &mut digest);
+        sha2_512(&[pk_seed, &zeros[0..(128 - N)], &adrs.to_22_bytes()], &[m1, m2], &mut digest);
         digest
     }
 
@@ -330,17 +361,9 @@ pub(crate) mod sha2_cat_3_5 {
     pub(crate) fn t_l<const LEN: usize, const N: usize>(
         pk_seed: &[u8], adrs: &Adrs, ml: &[[u8; N]; LEN],
     ) -> [u8; N] {
-        let mut result = [0u8; N];
+        let mut digest = [0u8; N];
         let zeros = [0u8; 104];
-        let mut hasher = Sha512::new();
-        hasher.update(pk_seed);
-        hasher.update(&zeros[0..(128 - N)]);
-        hasher.update(adrs.to_22_bytes());
-        for item in ml {
-            hasher.update(item);
-        }
-        let digest = hasher.finalize();
-        result.copy_from_slice(&digest[0..N]);
-        result
+        sha2_512(&[pk_seed, &zeros[0..(128 - N)], &adrs.to_22_bytes()], ml, &mut digest);
+        digest
     }
 }
