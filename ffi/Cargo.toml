@@ -10,7 +10,7 @@ categories = ["cryptography"]
 repository = "https://github.com/integritychain/fips205"
 keywords = ["FIPS205", "slh-dsa", "post-quantum", "signature", "ffi"]
 # MSRV set at 1.85 for Debian stable (trixie), e.g. https://packages.debian.org/trixie/rustc
-rust-version = "1.85"
+rust-version = "1.88"
 
 [lib]
 crate-type = ["staticlib", "cdylib"]

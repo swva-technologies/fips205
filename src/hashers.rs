@@ -2,10 +2,10 @@ use crate::types::Adrs;
 use zeroize::Zeroize;
 
 
-/// Overwrites the stack area that a hash call just used. sha2 0.10 cannot zeroize its state and
-/// sha3 0.10 permutes on stack copies, so their frames can still hold secret-derived bytes
-/// (FIPS 205 §3.1). It is called from the same frame as the hash call, so this frame overlays the
-/// hash's.
+/// Overwrites the stack area that a hash call just used. The libcrux hash states zeroize themselves
+/// when dropped, but the compiler may leave copies of them, and of the permutation's temporaries,
+/// in the callee frames, which can still hold secret-derived bytes (FIPS 205 §3.1). It is called
+/// from the same frame as the hash call, so this frame overlays the hash's.
 #[inline(never)]
 pub(crate) fn scrub_hash_stack() {
     // 2 KiB, wiped a word at a time, as in `fips203` and `fips204`
@@ -37,21 +37,20 @@ pub(crate) trait Hashers<const K: usize, const LEN: usize, const M: usize, const
 ))]
 pub(crate) mod shake {
     use crate::types::Adrs;
-    use sha3::digest::{ExtendableOutput, Update, XofReader};
-    use sha3::Shake256;
+    use libcrux_sha3::portable::incremental::{Shake256Xof, Xof};
 
 
     // SHAKE256 of the concatenation of all parts of `head`, then all parts of `tail`
     fn shake256<T: AsRef<[u8]>>(head: &[&[u8]], tail: &[T], out: &mut [u8]) {
-        let mut hasher = Shake256::default();
+        let mut hasher = Shake256Xof::new();
         for item in head {
-            hasher.update(item);
+            hasher.absorb(item);
         }
         for item in tail {
-            hasher.update(item.as_ref());
+            hasher.absorb(item.as_ref());
         }
-        let mut reader = hasher.finalize_xof();
-        reader.read(out);
+        hasher.absorb_final(&[]);
+        hasher.squeeze(out);
     }
 
 
@@ -107,8 +106,12 @@ pub(crate) mod shake {
 pub(crate) mod sha2_cat_1 {
     use crate::types::Adrs;
     use core::cmp::min;
-    use sha2::{Digest, Sha256};
+    use libcrux_sha2::{Digest, Sha256};
     use zeroize::Zeroize;
+
+
+    // The longest input that one libcrux update takes
+    const MAX_UPDATE: usize = u32::MAX as usize;
 
 
     // SHA-256 of the concatenation of all parts of `head`, then all parts of `tail`, truncated to
@@ -116,13 +119,27 @@ pub(crate) mod sha2_cat_1 {
     fn sha2_256<T: AsRef<[u8]>>(head: &[&[u8]], tail: &[T], out: &mut [u8]) {
         let mut hasher = Sha256::new();
         for item in head {
-            hasher.update(item);
+            update_256(&mut hasher, item);
         }
         for item in tail {
-            hasher.update(item.as_ref());
+            update_256(&mut hasher, item.as_ref());
         }
-        let result = hasher.finalize();
+        let mut result = [0u8; 32];
+        hasher.finish(&mut result);
         out.copy_from_slice(&result[0..out.len()]);
+        result.zeroize();
+    }
+
+
+    // Feeds `data` to `hasher` in parts of at most `u32::MAX` bytes, the most one update takes
+    fn update_256(hasher: &mut Sha256, data: &[u8]) {
+        let mut rest = data;
+        while rest.len() > MAX_UPDATE {
+            let (part, tail) = rest.split_at(MAX_UPDATE);
+            hasher.update(part);
+            rest = tail;
+        }
+        hasher.update(rest);
     }
 
 
@@ -235,8 +252,12 @@ pub(crate) mod sha2_cat_1 {
 pub(crate) mod sha2_cat_3_5 {
     use crate::types::Adrs;
     use core::cmp::min;
-    use sha2::{Digest, Sha256, Sha512};
+    use libcrux_sha2::{Digest, Sha256, Sha512};
     use zeroize::Zeroize;
+
+
+    // The longest input that one libcrux update takes
+    const MAX_UPDATE: usize = u32::MAX as usize;
 
 
     // SHA-256 of the concatenation of all parts of `head`, then all parts of `tail`, truncated to
@@ -244,13 +265,27 @@ pub(crate) mod sha2_cat_3_5 {
     fn sha2_256<T: AsRef<[u8]>>(head: &[&[u8]], tail: &[T], out: &mut [u8]) {
         let mut hasher = Sha256::new();
         for item in head {
-            hasher.update(item);
+            update_256(&mut hasher, item);
         }
         for item in tail {
-            hasher.update(item.as_ref());
+            update_256(&mut hasher, item.as_ref());
         }
-        let result = hasher.finalize();
+        let mut result = [0u8; 32];
+        hasher.finish(&mut result);
         out.copy_from_slice(&result[0..out.len()]);
+        result.zeroize();
+    }
+
+
+    // Feeds `data` to `hasher` in parts of at most `u32::MAX` bytes, the most one update takes
+    fn update_256(hasher: &mut Sha256, data: &[u8]) {
+        let mut rest = data;
+        while rest.len() > MAX_UPDATE {
+            let (part, tail) = rest.split_at(MAX_UPDATE);
+            hasher.update(part);
+            rest = tail;
+        }
+        hasher.update(rest);
     }
 
 
@@ -259,13 +294,27 @@ pub(crate) mod sha2_cat_3_5 {
     fn sha2_512<T: AsRef<[u8]>>(head: &[&[u8]], tail: &[T], out: &mut [u8]) {
         let mut hasher = Sha512::new();
         for item in head {
-            hasher.update(item);
+            update_512(&mut hasher, item);
         }
         for item in tail {
-            hasher.update(item.as_ref());
+            update_512(&mut hasher, item.as_ref());
         }
-        let result = hasher.finalize();
+        let mut result = [0u8; 64];
+        hasher.finish(&mut result);
         out.copy_from_slice(&result[0..out.len()]);
+        result.zeroize();
+    }
+
+
+    // Feeds `data` to `hasher` in parts of at most `u32::MAX` bytes, the most one update takes
+    fn update_512(hasher: &mut Sha512, data: &[u8]) {
+        let mut rest = data;
+        while rest.len() > MAX_UPDATE {
+            let (part, tail) = rest.split_at(MAX_UPDATE);
+            hasher.update(part);
+            rest = tail;
+        }
+        hasher.update(rest);
     }
 
 

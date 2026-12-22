@@ -1,4 +1,4 @@
-workspace = { members = ['ffi'], exclude = ["dudect", "fuzz", "wasm"] }
+workspace = { members = ['ffi'], exclude = ["dudect", "fuzz", "wasm", "vendor/libcrux-sha2"] }
 
 [package]
 name = "fips205"
@@ -11,8 +11,8 @@ documentation = "https://docs.rs/fips205"
 categories = ["cryptography", "no-std"]
 keywords = ["FIPS205", "slh-dsa", "sphincs", "post-quantum", "signature"]
 repository = "https://github.com/integritychain/fips205"
-# MSRV set at 1.85 for Debian stable (trixie), e.g. https://packages.debian.org/trixie/rustc
-rust-version = "1.85"
+# MSRV 1.88, the minimum of libcrux-sha2 and libcrux-sha3
+rust-version = "1.88"
 # The NIST ACVP vectors (38 MB) stay in the repository; the published crate omits them, except the
 # keyGen vectors (17 kB), which distribution packages use to test the FFI
 exclude = ["tests/nist_vectors/*", "!tests/nist_vectors/SLH-DSA-keyGen-FIPS205/"]
@@ -21,8 +21,10 @@ exclude = ["tests/nist_vectors/*", "!tests/nist_vectors/SLH-DSA-keyGen-FIPS205/"
 [dependencies]
 zeroize = { version = "1.6.0", default-features = false, features = ["zeroize_derive"] }
 rand_core = { version = "0.6.4", default-features = false }
-sha3 = { version = "0.10.9", default-features = false, features = ["zeroize"] }
-sha2 = { version = "0.10.8", default-features = false }
+# The hash functions are libcrux's: the proofs of the Assay bridge cover this exact code. SHA-2 is a
+# copy of libcrux-sha2 0.0.11 with HACL*'s unrolled loops written as loops (vendor/README.md).
+libcrux-sha3 = { version = "=0.0.13", default-features = false }
+libcrux-sha2 = { path = "vendor/libcrux-sha2", version = "=0.0.11" }
 
 
 [dev-dependencies]
@@ -30,6 +32,9 @@ sha2 = { version = "0.10.8", default-features = false }
 fips205 = { path = ".", default-features = false, features = ["acvp-internal"] }
 rand_chacha = "0.3.1"
 hex = "0.4.3"
+# For the pre-hash examples and tests, and an independent check of the libcrux hashes
+sha3 = { version = "0.10.9", default-features = false }
+sha2 = { version = "0.10.8", default-features = false }
 criterion = "0.5"
 serde_json = "1.0"
 flate2 = "1.0.27"

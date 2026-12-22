@@ -21,7 +21,7 @@ jobs:
     strategy:
       matrix:
         rust:
-          - 1.85  # MSRV
+          - 1.88  # MSRV
           - stable
         target:
           - thumbv7em-none-eabi

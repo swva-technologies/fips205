@@ -7,8 +7,8 @@ repository = "https://github.com/integritychain/fips205"
 license = "MIT OR Apache-2.0"
 publish = false
 edition = "2021"
-# MSRV set at 1.85 for Debian stable (trixie), e.g. https://packages.debian.org/trixie/rustc
-rust-version = "1.85"
+# MSRV 1.88, the minimum of libcrux-sha2 and libcrux-sha3
+rust-version = "1.88"
 
 
 [lib]

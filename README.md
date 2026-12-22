@@ -92,7 +92,7 @@ The Rust [Documentation][docs-link] lives under each **Module** corresponding to
 * A C shared library (`libfips205`, published as `fips205-ffi`) for the four 128-bit sets,
   including HashSLH-DSA, with Python bindings, and a WASM browser demo, are described in
   [`ffi/README.md`][ffi-readme] and [`wasm/README.md`][wasm-readme].
-* Requires Rust **1.85** or higher (Debian stable, trixie). The minimum supported Rust version may
+* Requires Rust **1.88** or higher, the minimum of the libcrux hash crates. The minimum supported Rust version may
   change in the future, but only with a minor version bump (once the major version is above 0).
 * All on-by-default features of this library are covered by `SemVer`.
 
@@ -116,7 +116,7 @@ defined in the Apache-2.0 license, shall be dual licensed as above, without any 
 [build-image]: https://github.com/integritychain/fips205/workflows/test/badge.svg
 [build-link]: https://github.com/integritychain/fips205/actions?query=workflow%3Atest
 [license-image]: https://img.shields.io/badge/license-Apache2.0/MIT-blue.svg
-[rustc-image]: https://img.shields.io/badge/rustc-1.85+-blue.svg
+[rustc-image]: https://img.shields.io/badge/rustc-1.88+-blue.svg
 
 [//]: # (general links)
 
