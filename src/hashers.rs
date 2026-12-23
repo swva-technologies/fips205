@@ -43,14 +43,19 @@ pub(crate) mod shake {
     // SHAKE256 of the concatenation of all parts of `head`, then all parts of `tail`
     fn shake256<T: AsRef<[u8]>>(head: &[&[u8]], tail: &[T], out: &mut [u8]) {
         let mut hasher = Shake256Xof::new();
-        for item in head {
-            hasher.absorb(item);
-        }
-        for item in tail {
-            hasher.absorb(item.as_ref());
-        }
+        absorb(&mut hasher, head);
+        absorb(&mut hasher, tail);
         hasher.absorb_final(&[]);
         hasher.squeeze(out);
+    }
+
+
+    // Absorbs the parts in order (recursively: the translator cannot loop over borrowed slices)
+    fn absorb<T: AsRef<[u8]>>(hasher: &mut Shake256Xof, parts: &[T]) {
+        if let Some((first, rest)) = parts.split_first() {
+            hasher.absorb(first.as_ref());
+            absorb(hasher, rest);
+        }
     }
 
 
@@ -118,16 +123,22 @@ pub(crate) mod sha2_cat_1 {
     // the length of `out`
     fn sha2_256<T: AsRef<[u8]>>(head: &[&[u8]], tail: &[T], out: &mut [u8]) {
         let mut hasher = Sha256::new();
-        for item in head {
-            update_256(&mut hasher, item);
-        }
-        for item in tail {
-            update_256(&mut hasher, item.as_ref());
-        }
+        update_parts_256(&mut hasher, head);
+        update_parts_256(&mut hasher, tail);
         let mut result = [0u8; 32];
         hasher.finish(&mut result);
         out.copy_from_slice(&result[0..out.len()]);
         result.zeroize();
+    }
+
+
+    // Feeds the parts to `hasher` in order (recursively: the translator cannot loop over borrowed
+    // slices)
+    fn update_parts_256<T: AsRef<[u8]>>(hasher: &mut Sha256, parts: &[T]) {
+        if let Some((first, rest)) = parts.split_first() {
+            update_256(hasher, first.as_ref());
+            update_parts_256(hasher, rest);
+        }
     }
 
 
@@ -264,16 +275,22 @@ pub(crate) mod sha2_cat_3_5 {
     // the length of `out`
     fn sha2_256<T: AsRef<[u8]>>(head: &[&[u8]], tail: &[T], out: &mut [u8]) {
         let mut hasher = Sha256::new();
-        for item in head {
-            update_256(&mut hasher, item);
-        }
-        for item in tail {
-            update_256(&mut hasher, item.as_ref());
-        }
+        update_parts_256(&mut hasher, head);
+        update_parts_256(&mut hasher, tail);
         let mut result = [0u8; 32];
         hasher.finish(&mut result);
         out.copy_from_slice(&result[0..out.len()]);
         result.zeroize();
+    }
+
+
+    // Feeds the parts to `hasher` in order (recursively: the translator cannot loop over borrowed
+    // slices)
+    fn update_parts_256<T: AsRef<[u8]>>(hasher: &mut Sha256, parts: &[T]) {
+        if let Some((first, rest)) = parts.split_first() {
+            update_256(hasher, first.as_ref());
+            update_parts_256(hasher, rest);
+        }
     }
 
 
@@ -293,16 +310,22 @@ pub(crate) mod sha2_cat_3_5 {
     // the length of `out`
     fn sha2_512<T: AsRef<[u8]>>(head: &[&[u8]], tail: &[T], out: &mut [u8]) {
         let mut hasher = Sha512::new();
-        for item in head {
-            update_512(&mut hasher, item);
-        }
-        for item in tail {
-            update_512(&mut hasher, item.as_ref());
-        }
+        update_parts_512(&mut hasher, head);
+        update_parts_512(&mut hasher, tail);
         let mut result = [0u8; 64];
         hasher.finish(&mut result);
         out.copy_from_slice(&result[0..out.len()]);
         result.zeroize();
+    }
+
+
+    // Feeds the parts to `hasher` in order (recursively: the translator cannot loop over borrowed
+    // slices)
+    fn update_parts_512<T: AsRef<[u8]>>(hasher: &mut Sha512, parts: &[T]) {
+        if let Some((first, rest)) = parts.split_first() {
+            update_512(hasher, first.as_ref());
+            update_parts_512(hasher, rest);
+        }
     }
 
 
