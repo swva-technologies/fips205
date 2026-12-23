@@ -1,5 +1,15 @@
 # Vendored code
 
+The two hash crates are copied here, each with a patch, because the Assay bridge translates the
+patched source to Lean and proves that it computes the hashes of the Lean model: the proof covers
+the compiled code only if the compiled code is this exact source. The bridge applies the same
+patches (`translation/libcrux-sha2/source.patch` and `translation/libcrux-sha3/source.patch`
+there). Each patch's header says what it changes and why the statements run stay the same.
+
+To check a copy: download the crate archive, check its hash, unpack it, apply the patch with
+`patch -p1`, and compare with `diff -r`; the differences are only `LICENSE` and the archive's
+`Cargo.lock`, which is not kept.
+
 ## libcrux-sha2
 
 `libcrux-sha2/` is the crate [libcrux-sha2](https://crates.io/crates/libcrux-sha2) **0.0.11**
@@ -14,14 +24,20 @@
 
 The patch changes only `src/hacl.rs`. It writes HACL\*'s unrolled loops as loops, makes the inner
 loops of the two compression functions functions of their own, renames a local variable and drops
-the import of the unrolling macros. The statements run are the same, in the same order; the patch's
-header says why each change is needed. Every other file, including `Cargo.toml`, is as published.
+the import of the unrolling macros. Every other file, including `Cargo.toml`, is as published.
 
-The reason for the copy: the Assay bridge translates this patched source to Lean and proves that
-SHA-256 and SHA-512 compute the hashes of the Lean model, and the proof covers the code that is
-compiled only if the compiled code is this exact source. The bridge applies the same patch
-(`translation/libcrux-sha2/source.patch` there).
+## libcrux-sha3
 
-To check the copy: download the crate archive, check its hash, unpack it, apply the patch with
-`patch -p1`, and compare with `diff -r`; the differences are only `LICENSE` and the archive's
-`Cargo.lock`, which is not kept.
+`libcrux-sha3/` is the crate [libcrux-sha3](https://crates.io/crates/libcrux-sha3) **0.0.13**
+(Apache-2.0, by CE Labs), unpacked from crates.io, with one patch applied:
+[`libcrux-sha3.patch`](libcrux-sha3.patch).
+
+- Archive SHA-256: `820f37a6e9c7ced5eeb3e8b48217ec0a23a950ca0ffadecfa0e55c837af36734`
+- Upstream commit: `764247886d3fdd0868e9f3af5fc8120c2debfd94` of
+  <https://github.com/celabshq/libcrux>, directory `crates/algorithms/sha3`
+- Licence: [`libcrux-sha3/LICENSE`](libcrux-sha3/LICENSE), as for libcrux-sha2.
+
+The patch changes `src/generic_keccak.rs` and `src/generic_keccak/xof.rs`. It removes two debug
+assertions, which a release build does not compile, and writes the incremental absorbing of
+`KeccakXofState` for the one lane it is ever used with: each loop over the lanes becomes its single
+iteration, and two blocks become functions of their own.

@@ -1,4 +1,4 @@
-workspace = { members = ['ffi'], exclude = ["dudect", "fuzz", "wasm", "vendor/libcrux-sha2"] }
+workspace = { members = ['ffi'], exclude = ["dudect", "fuzz", "wasm", "vendor/libcrux-sha2", "vendor/libcrux-sha3"] }
 
 [package]
 name = "fips205"
@@ -21,9 +21,9 @@ exclude = ["tests/nist_vectors/*", "!tests/nist_vectors/SLH-DSA-keyGen-FIPS205/"
 [dependencies]
 zeroize = { version = "1.6.0", default-features = false, features = ["zeroize_derive"] }
 rand_core = { version = "0.6.4", default-features = false }
-# The hash functions are libcrux's: the proofs of the Assay bridge cover this exact code. SHA-2 is a
-# copy of libcrux-sha2 0.0.11 with HACL*'s unrolled loops written as loops (vendor/README.md).
-libcrux-sha3 = { version = "=0.0.13", default-features = false }
+# The hash functions are libcrux's, copied with small patches that the translator needs
+# (vendor/README.md): the proofs of the Assay bridge cover this exact code.
+libcrux-sha3 = { path = "vendor/libcrux-sha3", version = "=0.0.13", default-features = false }
 libcrux-sha2 = { path = "vendor/libcrux-sha2", version = "=0.0.11" }
 
 

@@ -1,0 +1,280 @@
+Remove two debug assertions from KeccakState::absorb_block and absorb_final, and fix the
+incremental absorbing of KeccakXofState to one lane.
+
+Both assertions state that the N inputs have equal lengths, which holds trivially for the portable
+N = 1. A release build compiles neither. Aeneas cannot translate their closures, which capture a
+borrowed slice of borrowed slices.
+
+KeccakXofState is only ever used with one lane (PARALLEL_LANES = 1: Shake128Xof, Shake256Xof,
+cSHAKE and the digest traits), and every method of its generic impl requires it in its hax
+precondition. Aeneas cannot translate a loop whose context holds a borrowed array of borrowed
+slices, nor join two branches that borrow the buffer as such an array. So that impl becomes the impl
+for one lane: each loop over the lanes becomes its one iteration, for lane 0; the loop over full
+blocks of `absorb_full` becomes the function `absorb_blocks`, which takes lane 0's slice and builds
+the one-lane array for each block, as the one-shot `keccak1` does; and the absorbing of a full
+buffer becomes the function `absorb_buffer`, with its condition. The statements run are the same,
+in the same order. Ghost code for hax that only served the removed loops goes too.
+
+diff -ru a/src/generic_keccak/xof.rs b/src/generic_keccak/xof.rs
+--- a/src/generic_keccak/xof.rs
++++ b/src/generic_keccak/xof.rs
+@@ -106,9 +106,7 @@
+ 
+ #[cfg_attr(hax, hax_lib::attributes)]
+ #[cfg_attr(hax, hax_lib::fstar::options("--split_queries always --z3rlimit 300"))] // TODO: Has no effect. See above.
+-impl<const PARALLEL_LANES: usize, const RATE: usize, STATE: KeccakItem<PARALLEL_LANES>>
+-    KeccakXofState<PARALLEL_LANES, RATE, STATE>
+-{
++impl<const RATE: usize, STATE: KeccakItem<1>> KeccakXofState<1, RATE, STATE> {
+     // XXX If https://github.com/cryspen/hax/issues/899 is fixed, we should be able
+     // to remove this predicate which we thread through a lot of the methods and
+     // replace it with a refinement macro on the struct.
+@@ -127,7 +125,6 @@
+ 
+     /// Generate a new keccak xof state.
+     #[cfg_attr(hax, hax_lib::requires(
+-        PARALLEL_LANES == 1 &&
+         valid_rate(RATE)
+     ))]
+     #[cfg_attr(hax, hax_lib::ensures(|result|
+@@ -137,7 +134,7 @@
+     pub(crate) fn new() -> Self {
+         Self {
+             inner: KeccakState::new(),
+-            buf: [Self::zero_block(); PARALLEL_LANES],
++            buf: [Self::zero_block(); 1],
+             buf_len: 0,
+             sponge: false,
+             squeeze_buf: Self::zero_block(),
+@@ -165,7 +162,6 @@
+     /// loaded.
+     // Note: consciously not inlining this function to avoid using too much stack
+     #[cfg_attr(hax, hax_lib::requires(
+-        PARALLEL_LANES == 1 &&
+         self.state_inv()
+     ))]
+     #[cfg_attr(hax, hax_lib::ensures(|consumed|
+@@ -181,7 +177,7 @@
+             consumed.to_int() == RATE.to_int() - self.buf_len.to_int()
+         }
+     ))]
+-    pub(crate) fn fill_buffer(&mut self, inputs: &[&[u8]; PARALLEL_LANES]) -> usize {
++    pub(crate) fn fill_buffer(&mut self, inputs: &[&[u8]; 1]) -> usize {
+         let input_len = inputs[0].len();
+ 
+         // Check if we have enough data when combining the internal buffer and the input.
+@@ -190,20 +186,8 @@
+             let consumed = RATE - self.buf_len;
+ 
+             // ghost variables for F* proof
+-            #[cfg(hax)]
+-            let self_buf_len = self.buf_len;
+-            #[cfg(hax)]
+-            let self_squeeze_pos = self.squeeze_pos;
+-
+-            #[allow(clippy::needless_range_loop)]
+-            for i in 0..PARALLEL_LANES {
+-                #[cfg(hax)]
+-                hax_lib::loop_invariant!(|_: usize| {
+-                    self.buf_len == self_buf_len && self.squeeze_pos == self_squeeze_pos
+-                });
+ 
+-                self.buf[i][self.buf_len..].copy_from_slice(&inputs[i][..consumed]);
+-            }
++            self.buf[0][self.buf_len..].copy_from_slice(&inputs[0][..consumed]);
+ 
+             self.buf_len = RATE;
+             consumed
+@@ -212,20 +196,48 @@
+         }
+     }
+ 
++    /// Absorb `num_blocks` full blocks of `input`, the first at `consumed`.
++    fn absorb_blocks(&mut self, input: &[u8], consumed: usize, num_blocks: usize)
++    where
++        KeccakState<1, STATE>: Absorb<1>,
++    {
++        for i in 0..num_blocks {
++            let start = i * RATE + consumed;
++            self.inner.load_block::<RATE>(&[input], start);
++            self.inner.keccakf1600();
++        }
++    }
++
++    /// If the local buffer holds a full block, absorb it and empty the buffer.
++    fn absorb_buffer(&mut self)
++    where
++        KeccakState<1, STATE>: Absorb<1>,
++    {
++        if self.buf_len == RATE {
++            // We have a full block in the local buffer now.
++            // Convert self.buf to the right type for load_block
++            let borrowed = buf_to_slices(&self.buf);
++
++            self.inner.load_block::<RATE>(&borrowed, 0);
++            self.inner.keccakf1600();
++
++            // "empty" the local buffer
++            self.buf_len = 0;
++        }
++    }
++
+     // Note: consciously not inlining this function to avoid using too much stack
+     #[cfg_attr(hax, hax_lib::requires(
+-        PARALLEL_LANES == 1 &&
+         self.state_inv()
+     ))]
+     #[cfg_attr(hax, hax_lib::ensures(|remainder|
+         future(self).state_inv() &&
+         future(self).buf_len.to_int() + remainder.to_int() <= RATE.to_int()
+     ))]
+-    pub(crate) fn absorb_full(&mut self, inputs: &[&[u8]; PARALLEL_LANES]) -> usize
++    pub(crate) fn absorb_full(&mut self, inputs: &[&[u8]; 1]) -> usize
+     where
+-        KeccakState<PARALLEL_LANES, STATE>: Absorb<PARALLEL_LANES>,
++        KeccakState<1, STATE>: Absorb<1>,
+     {
+-        debug_assert!(PARALLEL_LANES > 0);
+         debug_assert!(self.buf_len <= RATE);
+         #[cfg(all(debug_assertions, not(eurydice), not(hax)))]
+         {
+@@ -237,17 +249,7 @@
+         // Check if there are buffered bytes to absorb first and consume them.
+         let consumed = self.fill_buffer(inputs);
+ 
+-        if self.buf_len == RATE {
+-            // We have a full block in the local buffer now.
+-            // Convert self.buf to the right type for load_block
+-            let borrowed = buf_to_slices(&self.buf);
+-
+-            self.inner.load_block::<RATE>(&borrowed, 0);
+-            self.inner.keccakf1600();
+-
+-            // "empty" the local buffer
+-            self.buf_len = 0;
+-        }
++        self.absorb_buffer();
+ 
+         // We only need to consume the rest of the input.
+         let input_to_consume = inputs[0].len() - consumed;
+@@ -256,29 +258,8 @@
+         let num_blocks = input_to_consume / RATE;
+         let remainder = input_to_consume % RATE;
+ 
+-        #[cfg(hax)]
+-        let (self_buf_len, self_squeeze_pos, end) = {
+-            let end = consumed + num_blocks * RATE;
+-            hax_lib::assert!(end <= inputs[0].len());
+-            (self.buf_len, self.squeeze_pos, end)
+-        };
+-
+-        for i in 0..num_blocks {
+-            #[cfg(hax)]
+-            hax_lib::loop_invariant!(
+-                |_: usize| self.buf_len == self_buf_len && self.squeeze_pos == self_squeeze_pos
+-            );
+-            #[cfg(hax)]
+-            crate::proof_utils::lemma_mul_succ_le(i, num_blocks, RATE);
+-
+-            let start = i * RATE + consumed;
+ 
+-            #[cfg(hax)]
+-            hax_lib::assert!(start + RATE <= end);
+-
+-            self.inner.load_block::<RATE>(inputs, start);
+-            self.inner.keccakf1600();
+-        }
++        self.absorb_blocks(inputs[0], consumed, num_blocks);
+ 
+         remainder
+     }
+@@ -294,13 +275,12 @@
+     /// This works best with relatively small `inputs`.
+     #[inline(always)]
+     #[cfg_attr(hax, hax_lib::requires(
+-        PARALLEL_LANES == 1 &&
+         self.state_inv()
+     ))]
+     #[cfg_attr(hax, hax_lib::ensures(|_| future(self).state_inv()))]
+-    pub(crate) fn absorb(&mut self, inputs: &[&[u8]; PARALLEL_LANES])
++    pub(crate) fn absorb(&mut self, inputs: &[&[u8]; 1])
+     where
+-        KeccakState<PARALLEL_LANES, STATE>: Absorb<PARALLEL_LANES>,
++        KeccakState<1, STATE>: Absorb<1>,
+     {
+         let remainder = self.absorb_full(inputs);
+ 
+@@ -317,21 +297,9 @@
+ 
+             let input_len = inputs[0].len();
+ 
+-            #[cfg(hax)]
+-            let self_buf_len = self.buf_len;
+-            #[cfg(hax)]
+-            let self_squeeze_pos = self.squeeze_pos;
+ 
+-            #[allow(clippy::needless_range_loop)]
+-            for i in 0..PARALLEL_LANES {
+-                #[cfg(hax)]
+-                hax_lib::loop_invariant!(
+-                    |_: usize| self.buf_len == self_buf_len && self.squeeze_pos == self_squeeze_pos
+-                );
+-
+-                self.buf[i][self.buf_len..self.buf_len + remainder]
+-                    .copy_from_slice(&inputs[i][input_len - remainder..input_len]);
+-            }
++            self.buf[0][self.buf_len..self.buf_len + remainder]
++                .copy_from_slice(&inputs[0][input_len - remainder..input_len]);
+ 
+             self.buf_len += remainder;
+         }
+@@ -343,13 +311,12 @@
+     /// `RATE` bytes is ignored.
+     #[inline(always)]
+     #[cfg_attr(hax, hax_lib::requires(
+-        PARALLEL_LANES == 1 &&
+         self.state_inv()
+     ))]
+     #[cfg_attr(hax, hax_lib::ensures(|_| future(self).state_inv()))]
+-    pub(crate) fn absorb_final<const DELIMITER: u8>(&mut self, inputs: &[&[u8]; PARALLEL_LANES])
++    pub(crate) fn absorb_final<const DELIMITER: u8>(&mut self, inputs: &[&[u8]; 1])
+     where
+-        KeccakState<PARALLEL_LANES, STATE>: Absorb<PARALLEL_LANES>,
++        KeccakState<1, STATE>: Absorb<1>,
+     {
+         self.absorb(inputs);
+ 
+@@ -438,10 +405,6 @@
+             // Extract the first remaining block from the current state.
+             self.inner.squeeze::<RATE>(out, out_offset, RATE);
+ 
+-            #[cfg(hax)]
+-            let self_buf_len = self.buf_len;
+-            #[cfg(hax)]
+-            let self_squeeze_pos = self.squeeze_pos;
+ 
+             // Apply f then extract for each subsequent full block.
+             for i in 1..blocks {
+diff -ru a/src/generic_keccak.rs b/src/generic_keccak.rs
+--- a/src/generic_keccak.rs
++++ b/src/generic_keccak.rs
+@@ -269,9 +269,6 @@
+     where
+         Self: Absorb<N>,
+     {
+-        #[cfg(not(any(eurydice, hax)))]
+-        debug_assert!(input.iter().all(|buf| buf.len() == input[0].len()));
+-
+         self.load_block::<RATE>(input, start);
+         self.keccakf1600()
+     }
+@@ -298,9 +295,6 @@
+         #[cfg(not(eurydice))]
+         debug_assert!(N > 0 && len < RATE);
+ 
+-        #[cfg(not(any(eurydice, hax)))]
+-        debug_assert!(input.iter().all(|buf| buf.len() == input[0].len()));
+-
+         self.load_last::<RATE, DELIM>(input, start, len);
+         self.keccakf1600()
+     }
