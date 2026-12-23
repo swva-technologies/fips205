@@ -22,9 +22,14 @@ To check a copy: download the crate archive, check its hash, unpack it, apply th
 - Licence: [`libcrux-sha2/LICENSE`](libcrux-sha2/LICENSE), libcrux's Apache-2.0 licence, added
   because the published archive carries none. Its code is generated from HACL\*.
 
-The patch changes only `src/hacl.rs`. It writes HACL\*'s unrolled loops as loops, makes the inner
-loops of the two compression functions functions of their own, renames a local variable and drops
-the import of the unrolling macros. Every other file, including `Cargo.toml`, is as published.
+The patch changes `src/hacl.rs` and `src/lib.rs` and adds `src/shani.rs`. It writes HACL\*'s
+unrolled loops as loops, makes the inner loops of the two compression functions functions of their
+own, renames a local variable and drops the import of the unrolling macros. On x86_64 it adds
+SHA-256 compression with the SHA extensions (`src/shani.rs`): `sha256_update` uses it when `CPUID`
+reports SHA, SSSE3 and SSE4.1, and otherwise the portable compression, now
+`sha256_update_portable`. The bridge proves both branches; its model of each instruction follows
+Intel's pseudocode and is tested against the processor. Every other file, including `Cargo.toml`,
+is as published.
 
 ## libcrux-sha3
 

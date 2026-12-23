@@ -275,8 +275,20 @@ fn sha256_schedule(ws: &mut [u32; 16]) {
     }
 }
 
+/// Compresses one block: with the x86 SHA extensions when the processor has them (`shani`),
+/// otherwise with the portable code.
 #[inline]
 fn sha256_update(b: &[u8], hash: &mut [u32]) {
+    #[cfg(target_arch = "x86_64")]
+    if crate::shani::available() {
+        crate::shani::sha256_update(b, hash);
+        return;
+    }
+    crate::hacl::sha256_update_portable(b, hash)
+}
+
+#[inline]
+pub(crate) fn sha256_update_portable(b: &[u8], hash: &mut [u32]) {
     let mut hash_old: [u32; 8] = [0u32; 8usize];
     let mut ws: [u32; 16] = [0u32; 16usize];
     ((&mut hash_old)[0usize..8usize]).copy_from_slice(&hash[0usize..8usize]);

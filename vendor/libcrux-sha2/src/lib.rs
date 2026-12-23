@@ -21,6 +21,9 @@ mod hacl;
 pub mod hacl;
 
 /// The implementation of our types using that hacl code
+#[cfg(target_arch = "x86_64")]
+mod shani;
+
 mod impl_hacl;
 
 mod impl_digest_trait;
