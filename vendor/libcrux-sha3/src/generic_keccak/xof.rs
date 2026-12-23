@@ -239,12 +239,6 @@ impl<const RATE: usize, STATE: KeccakItem<1>> KeccakXofState<1, RATE, STATE> {
         KeccakState<1, STATE>: Absorb<1>,
     {
         debug_assert!(self.buf_len <= RATE);
-        #[cfg(all(debug_assertions, not(eurydice), not(hax)))]
-        {
-            for block in inputs {
-                debug_assert!(block.len() == inputs[0].len());
-            }
-        }
 
         // Check if there are buffered bytes to absorb first and consume them.
         let consumed = self.fill_buffer(inputs);
@@ -287,10 +281,7 @@ impl<const RATE: usize, STATE: KeccakItem<1>> KeccakXofState<1, RATE, STATE> {
         // ... buffer the rest if there's not enough input (left).
         if remainder > 0 {
             #[cfg(not(eurydice))]
-            debug_assert!(
-                self.buf_len == 0 || // We consumed everything (or it was empty all along).
-                self.buf_len + remainder <= RATE
-            );
+            debug_assert!(self.buf_len + remainder <= RATE);
 
             #[cfg(hax)]
             hax_lib::assert!(remainder.to_int() + self.buf_len.to_int() <= RATE.to_int());
