@@ -42,7 +42,8 @@ is as published.
   <https://github.com/celabshq/libcrux>, directory `crates/algorithms/sha3`
 - Licence: [`libcrux-sha3/LICENSE`](libcrux-sha3/LICENSE), as for libcrux-sha2.
 
-The patch changes `src/generic_keccak.rs` and `src/generic_keccak/xof.rs`. It removes two debug
-assertions, which a release build does not compile, and writes the incremental absorbing of
-`KeccakXofState` for the one lane it is ever used with: each loop over the lanes becomes its single
-iteration, and two blocks become functions of their own.
+The patch changes `src/generic_keccak.rs` and `src/generic_keccak/xof.rs`. It removes three
+debug assertions that hold trivially for one lane, writes a fourth without a case that it does not
+need, and writes the incremental absorbing of `KeccakXofState` for the one lane it is ever used
+with: each loop over the lanes becomes its single iteration, and two blocks become functions of
+their own. A release build compiles none of the assertions.
